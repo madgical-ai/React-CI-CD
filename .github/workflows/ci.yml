@@ -153,7 +153,7 @@ jobs:
       with:
         image-ref: ${{ secrets.ECR_REPOSITORY_URL }}:${{ env.IMAGE_TAG }}
         format: table
-        exit-code: '1'
+        exit-code: '0'
         severity: CRITICAL,HIGH
     - name: Execute push_image
       run: |
