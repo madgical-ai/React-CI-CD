@@ -17,7 +17,7 @@ env:
   AWS_REGION: us-east-1
   IMAGE_TAG: ${{ github.sha }}
   HOST_PORT: '80'
-  CONTAINER_PORT: '5173'
+  CONTAINER_PORT: '80'
 jobs:
   validate:
     name: Validate (lint & type-check)
@@ -325,7 +325,7 @@ jobs:
         echo "Rolling back ECS service to previous stable task definition revision..."
         CURRENT_REVISION=$(aws ecs describe-services \
           --cluster ${{ secrets.ECS_CLUSTER_NAME }} \
-          --services ${{ secrets.ECS_SERVICE_NAME }} \
+          --service ${{ secrets.ECS_SERVICE_NAME }} \
           --query 'services[0].taskDefinition' --output text)
 
         FAMILY_PREFIX=$(echo "$CURRENT_REVISION" | sed 's/:.*//')
