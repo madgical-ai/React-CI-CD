@@ -7,14 +7,19 @@ COPY public ./public
 COPY src ./src
 RUN npm run build
 
-FROM node:26.14.0-alpine AS runtime
-WORKDIR /app
-RUN apk add --no-cache libcap && setcap cap_net_bind_service=+ep /usr/local/bin/node
-COPY --from=build --chown=node:node /app/package.json ./package.json
-COPY --from=build --chown=node:node /app/node_modules ./node_modules
-COPY --from=build --chown=node:node /app/index.html /app/vite.config.ts /app/tsconfig*.json ./
-COPY --from=build --chown=node:node /app/public ./public
-COPY --from=build --chown=node:node /app/src ./src
-USER node
+FROM nginx:alpine AS runtime
+RUN printf '%s\n' \
+    'server {' \
+    '    listen 80;' \
+    '    server_name _;' \
+    '    root /usr/share/nginx/html;' \
+    '    index index.html;' \
+    '    location / {' \
+    '        try_files $uri $uri/ /index.html;' \
+    '    }' \
+    '}' > /etc/nginx/conf.d/default.conf \
+    && chown -R nginx:nginx /var/cache/nginx /var/run /etc/nginx/conf.d
+COPY --from=build --chown=nginx:nginx /app/dist/ /usr/share/nginx/html/
+USER nginx
 EXPOSE 80
-CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "80", "--strictPort"]
+CMD ["nginx", "-g", "daemon off;"]
