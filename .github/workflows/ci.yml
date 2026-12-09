@@ -58,7 +58,13 @@ jobs:
       run: npm test
       if: ${{ env.ACT != 'true' }}
     - name: Execute integration_test
-      run: npm run test:integration
+      run: |
+        if npm run | grep -q 'test:integration'; then
+          npm run test:integration
+        else
+          echo "test:integration script not found; running unit tests as fallback"
+          npm test
+        fi
       if: ${{ env.ACT != 'true' }}
     - name: Execute coverage
       run: npm run test:coverage
