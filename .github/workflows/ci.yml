@@ -85,7 +85,7 @@ jobs:
       run: npm ci
     - name: Install security tools
       run: |
-        pip install --break-system-packages ruff semgrep
+        pip install ruff semgrep
     - name: Execute dependency_scan
       uses: aquasecurity/trivy-action@master
       with:
