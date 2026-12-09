@@ -84,13 +84,14 @@ jobs:
     - name: Install dependencies
       run: npm ci
     - name: Execute dependency_scan
-      uses: aquasecurity/trivy-action@v0.36.0
+      uses: aquasecurity/trivy-action@0.28.0
       with:
         scan-type: fs
         scan-ref: .
         format: table
         exit-code: '1'
         severity: HIGH,CRITICAL
+        skip-version-check: true
     - name: Execute secret_scan
       run: |
         curl -sfL https://raw.githubusercontent.com/trufflesecurity/trufflehog/main/scripts/install.sh | sh -s -- -b /usr/local/bin
@@ -145,12 +146,13 @@ jobs:
           ${{ env.REGISTRY }}/${{ env.IMAGE_REPO }}:${{ env.IMAGE_TAG }}
           ${{ env.REGISTRY }}/${{ env.IMAGE_REPO }}:latest
     - name: Execute image_scan
-      uses: aquasecurity/trivy-action@v0.36.0
+      uses: aquasecurity/trivy-action@0.28.0
       with:
         image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_REPO }}:${{ env.IMAGE_TAG }}
         format: table
         exit-code: '1'
         severity: CRITICAL,HIGH
+        skip-version-check: true
     - name: Upload artifacts
       uses: actions/upload-artifact@v4
       with:
