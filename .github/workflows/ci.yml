@@ -108,7 +108,7 @@ jobs:
     - validate
     - test
     - security
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
       packages: write
@@ -165,7 +165,7 @@ jobs:
     timeout-minutes: 30
     needs:
     - build
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
       id-token: write
@@ -292,7 +292,7 @@ jobs:
     timeout-minutes: 30
     needs:
     - deploy-staging
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
       id-token: write
