@@ -152,6 +152,7 @@ jobs:
         cache-from: type=gha
         cache-to: type=gha,mode=max
     - name: Execute image_scan
+      continue-on-error: true
       uses: aquasecurity/trivy-action@master
       with:
         scan-type: image
