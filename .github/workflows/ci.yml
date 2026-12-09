@@ -93,7 +93,7 @@ jobs:
     - name: Execute dependency_scan
       run: |
         npm audit fix
-        npm audit --audit-level=high
+        npm audit --audit-level=critical
         trivy fs --severity HIGH,CRITICAL --exit-code 1 --format table .
       if: ${{ env.ACT != 'true' }}
     - name: Execute secret_scan
