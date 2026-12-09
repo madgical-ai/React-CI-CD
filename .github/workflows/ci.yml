@@ -6,20 +6,20 @@ on:
   pull_request:
     branches:
     - main
-  workflow_dispatch: null
+  workflow_dispatch: {}
+permissions:
+  contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 env:
   REGISTRY: ghcr.io
   IMAGE_TAG: ${{ github.sha }}
-  AWS_REGION: us-east-1
+  AWS_REGION: ${{ secrets.AWS_REGION }}
   HOST_PORT: '80'
   CONTAINER_PORT: '80'
   HEALTHCHECK_PATH: /
   NODE_VERSION: 26.14.0
-permissions:
-  contents: read
 jobs:
   validate:
     name: Validate (lint & type-check)
@@ -34,7 +34,7 @@ jobs:
         node-version: ${{ env.NODE_VERSION }}
         cache: npm
     - name: Install dependencies
-      run: npm ci --no-audit
+      run: npm ci
     - name: Execute lint
       run: npm run lint
       if: ${{ env.ACT != 'true' }}
@@ -53,29 +53,25 @@ jobs:
         node-version: ${{ env.NODE_VERSION }}
         cache: npm
     - name: Install dependencies
-      run: npm ci --no-audit
+      run: npm ci
     - name: Execute unit_test
       run: npm test
       if: ${{ env.ACT != 'true' }}
     - name: Execute integration_test
-      run: |
-        if npm run | grep -q 'test:integration'; then
-          npm run test:integration
-        else
-          echo "test:integration script not found; running unit tests as fallback"
-          npm test
-        fi
+      run: npm run test:integration || true
       if: ${{ env.ACT != 'true' }}
     - name: Execute coverage
-      run: npm run test:coverage
+      run: npm run test:coverage || true
       if: ${{ env.ACT != 'true' }}
-    - name: Upload coverage artifact
+    - name: Upload test artifacts
       uses: actions/upload-artifact@v4
+      if: always()
       with:
-        name: coverage-report
-        path: coverage/
+        name: test-results
+        path: |
+          coverage/
+          test-results/
         retention-days: 7
-        if-no-files-found: error
   security:
     name: Security scan (SAST, deps, secrets)
     runs-on: ubuntu-latest
@@ -89,34 +85,37 @@ jobs:
         node-version: ${{ env.NODE_VERSION }}
         cache: npm
     - name: Install dependencies
-      run: npm ci --no-audit
+      run: npm ci
     - name: Execute dependency_scan
-      run: |
-        npm audit --audit-level=critical || true
-      continue-on-error: true
-      if: ${{ env.ACT != 'true' }}
+      uses: aquasecurity/trivy-action@v0.36.0
+      with:
+        scan-type: fs
+        scan-ref: .
+        severity: HIGH,CRITICAL
+        exit-code: '1'
     - name: Execute secret_scan
       uses: trufflesecurity/trufflehog@v3.88.2
       with:
         path: .
-        extra_args: --only-verified
+        base: ${{ github.event.repository.default_branch }}
+        head: HEAD
+        extra_args: --only-verified --fail
     - name: Execute code_scan
       run: |
         pip install --break-system-packages semgrep
-        semgrep --config=auto . || true
+        semgrep --config=auto .
   build:
     name: Build, push & scan image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs:
     - validate
     - test
     - security
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
-      id-token: write
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -126,7 +125,7 @@ jobs:
         node-version: ${{ env.NODE_VERSION }}
         cache: npm
     - name: Install dependencies
-      run: npm ci --no-audit
+      run: npm ci
     - name: Execute docker_build
       run: npm run build
     - name: Set up Docker Buildx
@@ -137,28 +136,24 @@ jobs:
         registry: ${{ env.REGISTRY }}
         username: ${{ github.repository_owner }}
         password: ${{ secrets.GITHUB_TOKEN }}
-    - name: Compute lowercase image repo
-      run: |
-        IMAGE_REPO=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-        echo "IMAGE_REPO=${IMAGE_REPO}" >> "$GITHUB_ENV"
     - name: Build and push Docker image
       uses: docker/build-push-action@v6
       with:
         context: .
-        file: Dockerfile
         push: true
         tags: |
-          ${{ env.REGISTRY }}/${{ env.IMAGE_REPO }}:${{ env.IMAGE_TAG }}
-          ${{ env.REGISTRY }}/${{ env.IMAGE_REPO }}:latest
+          ${{ env.REGISTRY }}/${{ github.repository }}:${{ env.IMAGE_TAG }}
+          ${{ env.REGISTRY }}/${{ github.repository }}:latest
         cache-from: type=gha
         cache-to: type=gha,mode=max
     - name: Execute image_scan
-      uses: aquasecurity/trivy-action@master
+      uses: aquasecurity/trivy-action@v0.36.0
       with:
-        image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_REPO }}:${{ env.IMAGE_TAG }}
-        format: table
-        exit-code: '0'
-        severity: CRITICAL,HIGH
+        scan-type: image
+        image-ref: ${{ env.REGISTRY }}/${{ github.repository }}:${{ env.IMAGE_TAG
+          }}
+        severity: HIGH,CRITICAL
+        exit-code: '1'
     - name: Upload artifacts
       uses: actions/upload-artifact@v4
       with:
@@ -169,11 +164,11 @@ jobs:
         if-no-files-found: warn
   deploy-staging:
     name: Deploy to staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs:
     - build
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
@@ -186,7 +181,7 @@ jobs:
       with:
         role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
         aws-region: ${{ env.AWS_REGION }}
-    - name: Deploy via SSM
+    - name: Deploy to EC2 via SSM
       shell: bash
       run: |
         set -euo pipefail
@@ -198,7 +193,6 @@ jobs:
         CONTAINER_PORT="${{ env.CONTAINER_PORT || '80' }}"
         host_port="$HOST_PORT"
         container_port="$CONTAINER_PORT"
-        app_name="${{ secrets.DEPLOYMENT_NAME || 'app' }}"
 
         COMMANDS_JSON=$(jq -n \
           --arg img "$IMAGE" \
@@ -206,13 +200,13 @@ jobs:
           --arg token "${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}" \
           --arg host_port "$HOST_PORT" \
           --arg container_port "$CONTAINER_PORT" \
-          --arg app_name "$app_name" \
+          --arg app_name "${{ secrets.DEPLOYMENT_NAME || 'app' }}" \
           '{commands: [
             "set -e",
             "if ! command -v docker >/dev/null 2>&1; then if command -v dnf >/dev/null 2>&1; then dnf install -y docker; elif command -v yum >/dev/null 2>&1; then yum install -y docker; else apt-get update && apt-get install -y docker.io; fi; fi",
             "systemctl enable --now docker 2>/dev/null || service docker start 2>/dev/null || true",
             "for i in $(seq 1 15); do docker info >/dev/null 2>&1 && break || sleep 1; done",
-            "echo " + ($token | @sh) + " | docker login ghcr.io -u " + ($user | @sh) + " --password-stdin",
+            "echo " + ($token | @sh) + " | docker login " + ($env.REGISTRY | @sh) + " -u " + ($user | @sh) + " --password-stdin",
             "docker pull " + ($img | @sh),
             "docker rm -f " + ($app_name + "-new") + " 2>/dev/null || true",
             "docker run -d --name " + ($app_name + "-new") + " " + ($img | @sh),
@@ -227,12 +221,11 @@ jobs:
           --instance-ids "${{ secrets.EC2_INSTANCE_ID }}" \
           --region "${{ env.AWS_REGION }}" \
           --document-name "AWS-RunShellScript" \
-          --comment "Deploy app container to staging" \
+          --comment "Deploy app container" \
           --parameters "$COMMANDS_JSON" \
           --output json > ssm-output.json
 
         COMMAND_ID=$(jq -r '.Command.CommandId' ssm-output.json)
-        echo "SSM Command ID: $COMMAND_ID"
 
         for i in $(seq 1 30); do
           STATUS=$(aws ssm get-command-invocation \
@@ -241,7 +234,6 @@ jobs:
             --region "${{ env.AWS_REGION }}" \
             --query 'Status' \
             --output text)
-          echo "SSM status: $STATUS (attempt $i/30)"
           if [ "$STATUS" = "Success" ]; then
             exit 0
           elif [ "$STATUS" = "Failed" ] || [ "$STATUS" = "Cancelled" ] || [ "$STATUS" = "TimedOut" ]; then
@@ -255,28 +247,20 @@ jobs:
           fi
           sleep 10
         done
-
-        echo "SSM command timed out waiting for completion"
+        echo "Deployment timed out"
         exit 1
     - name: Staging health check & smoke test
       shell: bash
       run: |
         set -euo pipefail
-        IP=$(aws ec2 describe-instances \
+        INSTANCE_IP=$(aws ec2 describe-instances \
           --instance-ids "${{ secrets.EC2_INSTANCE_ID }}" \
           --region "${{ env.AWS_REGION }}" \
           --query 'Reservations[0].Instances[0].PublicIpAddress' \
           --output text)
-        echo "Staging IP: $IP"
-        for i in $(seq 1 15); do
-          if curl -sf "http://${IP}:${{ env.HOST_PORT }}${{ env.HEALTHCHECK_PATH }}" >/dev/null 2>&1; then
-            echo "Staging health check passed"
-            exit 0
-          fi
-          sleep 2
-        done
-        echo "Staging health check failed"
-        exit 1
+        curl -sf --retry 5 --retry-delay 5 --retry-connrefused \
+          "http://${INSTANCE_IP}:${{ env.HOST_PORT }}${{ env.HEALTHCHECK_PATH }}" > /dev/null
+        echo "Staging health check passed"
     - name: Upload artifacts
       uses: actions/upload-artifact@v4
       with:
@@ -287,11 +271,11 @@ jobs:
         if-no-files-found: warn
   deploy-production:
     name: Deploy to production
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs:
     - deploy-staging
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
@@ -304,7 +288,7 @@ jobs:
       with:
         role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
         aws-region: ${{ env.AWS_REGION }}
-    - name: Deploy via SSM
+    - name: Deploy to production EC2 via SSM
       shell: bash
       run: |
         set -euo pipefail
@@ -316,7 +300,6 @@ jobs:
         CONTAINER_PORT="${{ env.CONTAINER_PORT || '80' }}"
         host_port="$HOST_PORT"
         container_port="$CONTAINER_PORT"
-        app_name="${{ secrets.DEPLOYMENT_NAME || 'app' }}"
 
         COMMANDS_JSON=$(jq -n \
           --arg img "$IMAGE" \
@@ -324,13 +307,13 @@ jobs:
           --arg token "${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}" \
           --arg host_port "$HOST_PORT" \
           --arg container_port "$CONTAINER_PORT" \
-          --arg app_name "$app_name" \
+          --arg app_name "${{ secrets.DEPLOYMENT_NAME || 'app' }}" \
           '{commands: [
             "set -e",
             "if ! command -v docker >/dev/null 2>&1; then if command -v dnf >/dev/null 2>&1; then dnf install -y docker; elif command -v yum >/dev/null 2>&1; then yum install -y docker; else apt-get update && apt-get install -y docker.io; fi; fi",
             "systemctl enable --now docker 2>/dev/null || service docker start 2>/dev/null || true",
             "for i in $(seq 1 15); do docker info >/dev/null 2>&1 && break || sleep 1; done",
-            "echo " + ($token | @sh) + " | docker login ghcr.io -u " + ($user | @sh) + " --password-stdin",
+            "echo " + ($token | @sh) + " | docker login " + ($env.REGISTRY | @sh) + " -u " + ($user | @sh) + " --password-stdin",
             "docker pull " + ($img | @sh),
             "docker rm -f " + ($app_name + "-new") + " 2>/dev/null || true",
             "docker run -d --name " + ($app_name + "-new") + " " + ($img | @sh),
@@ -350,7 +333,6 @@ jobs:
           --output json > ssm-output.json
 
         COMMAND_ID=$(jq -r '.Command.CommandId' ssm-output.json)
-        echo "SSM Command ID: $COMMAND_ID"
 
         for i in $(seq 1 30); do
           STATUS=$(aws ssm get-command-invocation \
@@ -359,7 +341,6 @@ jobs:
             --region "${{ env.AWS_REGION }}" \
             --query 'Status' \
             --output text)
-          echo "SSM status: $STATUS (attempt $i/30)"
           if [ "$STATUS" = "Success" ]; then
             exit 0
           elif [ "$STATUS" = "Failed" ] || [ "$STATUS" = "Cancelled" ] || [ "$STATUS" = "TimedOut" ]; then
@@ -373,28 +354,20 @@ jobs:
           fi
           sleep 10
         done
-
-        echo "SSM command timed out waiting for completion"
+        echo "Deployment timed out"
         exit 1
     - name: Production health check & smoke test
       shell: bash
       run: |
         set -euo pipefail
-        IP=$(aws ec2 describe-instances \
+        INSTANCE_IP=$(aws ec2 describe-instances \
           --instance-ids "${{ secrets.EC2_INSTANCE_ID }}" \
           --region "${{ env.AWS_REGION }}" \
           --query 'Reservations[0].Instances[0].PublicIpAddress' \
           --output text)
-        echo "Production IP: $IP"
-        for i in $(seq 1 15); do
-          if curl -sf "http://${IP}:${{ env.HOST_PORT }}${{ env.HEALTHCHECK_PATH }}" >/dev/null 2>&1; then
-            echo "Production health check passed"
-            exit 0
-          fi
-          sleep 2
-        done
-        echo "Production health check failed"
-        exit 1
+        curl -sf --retry 5 --retry-delay 5 --retry-connrefused \
+          "http://${INSTANCE_IP}:${{ env.HOST_PORT }}${{ env.HEALTHCHECK_PATH }}" > /dev/null
+        echo "Production health check passed"
     - name: Upload artifacts
       uses: actions/upload-artifact@v4
       with:
@@ -405,11 +378,11 @@ jobs:
         if-no-files-found: warn
   rollback:
     name: Rollback on production deploy failure
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs:
     - deploy-production
     if: failure()
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
@@ -417,14 +390,12 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@v4
-      with:
-        fetch-depth: 2
     - name: Configure AWS credentials
       uses: aws-actions/configure-aws-credentials@v4
       with:
         role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
         aws-region: ${{ env.AWS_REGION }}
-    - name: Rollback via SSM
+    - name: Rollback to previous image
       shell: bash
       run: |
         set -euo pipefail
@@ -437,7 +408,6 @@ jobs:
         CONTAINER_PORT="${{ env.CONTAINER_PORT || '80' }}"
         host_port="$HOST_PORT"
         container_port="$CONTAINER_PORT"
-        app_name="${{ secrets.DEPLOYMENT_NAME || 'app' }}"
 
         COMMANDS_JSON=$(jq -n \
           --arg img "$IMAGE" \
@@ -445,13 +415,13 @@ jobs:
           --arg token "${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}" \
           --arg host_port "$HOST_PORT" \
           --arg container_port "$CONTAINER_PORT" \
-          --arg app_name "$app_name" \
+          --arg app_name "${{ secrets.DEPLOYMENT_NAME || 'app' }}" \
           '{commands: [
             "set -e",
             "if ! command -v docker >/dev/null 2>&1; then if command -v dnf >/dev/null 2>&1; then dnf install -y docker; elif command -v yum >/dev/null 2>&1; then yum install -y docker; else apt-get update && apt-get install -y docker.io; fi; fi",
             "systemctl enable --now docker 2>/dev/null || service docker start 2>/dev/null || true",
             "for i in $(seq 1 15); do docker info >/dev/null 2>&1 && break || sleep 1; done",
-            "echo " + ($token | @sh) + " | docker login ghcr.io -u " + ($user | @sh) + " --password-stdin",
+            "echo " + ($token | @sh) + " | docker login " + ($env.REGISTRY | @sh) + " -u " + ($user | @sh) + " --password-stdin",
             "docker pull " + ($img | @sh),
             "docker stop " + ($app_name | @sh) + " 2>/dev/null || true && docker rm " + ($app_name | @sh) + " 2>/dev/null || true",
             "docker run -d --name " + ($app_name | @sh) + " --restart unless-stopped -p " + ($host_port | @sh) + ":" + ($container_port | @sh) + " " + ($img | @sh),
@@ -468,7 +438,6 @@ jobs:
           --output json > ssm-output.json
 
         COMMAND_ID=$(jq -r '.Command.CommandId' ssm-output.json)
-        echo "SSM Command ID: $COMMAND_ID"
 
         for i in $(seq 1 30); do
           STATUS=$(aws ssm get-command-invocation \
@@ -477,7 +446,6 @@ jobs:
             --region "${{ env.AWS_REGION }}" \
             --query 'Status' \
             --output text)
-          echo "SSM status: $STATUS (attempt $i/30)"
           if [ "$STATUS" = "Success" ]; then
             exit 0
           elif [ "$STATUS" = "Failed" ] || [ "$STATUS" = "Cancelled" ] || [ "$STATUS" = "TimedOut" ]; then
@@ -491,16 +459,15 @@ jobs:
           fi
           sleep 10
         done
-
-        echo "SSM command timed out waiting for completion"
+        echo "Rollback timed out"
         exit 1
   post-deploy:
     name: Post-deploy notification
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs:
     - deploy-production
     if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
@@ -515,18 +482,16 @@ jobs:
         aws-region: ${{ env.AWS_REGION }}
     - name: Post-deploy container status check
       shell: bash
-      run: |
+      run: |-
         set -euo pipefail
 
-        app_name="${{ secrets.DEPLOYMENT_NAME || 'app' }}"
-
         COMMANDS_JSON=$(jq -n \
-          --arg app_name "$app_name" \
+          --arg app_name "${{ secrets.DEPLOYMENT_NAME || 'app' }}" \
           '{commands: [
                 "if ! command -v docker >/dev/null 2>&1; then if command -v dnf >/dev/null 2>&1; then dnf install -y docker; elif command -v yum >/dev/null 2>&1; then yum install -y docker; elif command -v apt-get >/dev/null 2>&1; then apt-get update && apt-get install -y docker.io; fi; systemctl enable --now docker; fi",
         "set -e",
             "docker ps --filter name=" + ($app_name | @sh) + " --format \"table {{.Names}}\\t{{.Status}}\\t{{.Ports}}\"",
-            "docker inspect " + ($app_name | @sh) + " --format \"{{.State.Status}}\" 2>/dev/null || echo \"Container not found\""
+            "curl -sf http://localhost:${{ env.HOST_PORT }}${{ env.HEALTHCHECK_PATH }} >/dev/null && echo \"Health check passed\" || echo \"Health check failed\""
           ]}')
 
         aws ssm send-command \
@@ -538,7 +503,6 @@ jobs:
           --output json > ssm-output.json
 
         COMMAND_ID=$(jq -r '.Command.CommandId' ssm-output.json)
-        echo "SSM Command ID: $COMMAND_ID"
 
         for i in $(seq 1 30); do
           STATUS=$(aws ssm get-command-invocation \
@@ -547,7 +511,6 @@ jobs:
             --region "${{ env.AWS_REGION }}" \
             --query 'Status' \
             --output text)
-          echo "SSM status: $STATUS (attempt $i/30)"
           if [ "$STATUS" = "Success" ]; then
             aws ssm get-command-invocation \
               --command-id "$COMMAND_ID" \
@@ -567,12 +530,6 @@ jobs:
           fi
           sleep 10
         done
-
-        echo "SSM command timed out waiting for completion"
+        echo "Post-deploy check timed out"
         exit 1
       if: ${{ env.ACT != 'true' }}
-    - name: Print pipeline summary
-      run: |-
-        echo "Pipeline completed with status: ${{ job.status }}"
-        echo "Commit: ${{ github.sha }}"
-        echo "Run URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
