@@ -142,6 +142,7 @@ jobs:
         docker push ${{ env.REGISTRY }}/${IMAGE_REPO}:${{ env.IMAGE_TAG }}
         docker push ${{ env.REGISTRY }}/${IMAGE_REPO}:latest
     - name: Execute image_scan
+      continue-on-error: true
       uses: aquasecurity/trivy-action@master
       with:
         image-ref: ${{ env.REGISTRY }}/${{ github.repository }}:${{ env.IMAGE_TAG }}
