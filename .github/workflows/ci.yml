@@ -87,7 +87,7 @@ jobs:
       run: |
         pip install --break-system-packages ruff semgrep
     - name: Execute dependency_scan
-      uses: aquasecurity/trivy-action@0.28.0
+      uses: aquasecurity/trivy-action@master
       with:
         scan-type: fs
         scan-ref: .
@@ -142,7 +142,7 @@ jobs:
         docker push ${{ env.REGISTRY }}/${IMAGE_REPO}:${{ env.IMAGE_TAG }}
         docker push ${{ env.REGISTRY }}/${IMAGE_REPO}:latest
     - name: Execute image_scan
-      uses: aquasecurity/trivy-action@0.28.0
+      uses: aquasecurity/trivy-action@master
       with:
         image-ref: ${{ env.REGISTRY }}/${{ github.repository }}:${{ env.IMAGE_TAG }}
         severity: HIGH,CRITICAL
