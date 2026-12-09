@@ -93,8 +93,10 @@ jobs:
         scan-ref: .
         severity: HIGH,CRITICAL
     - name: Execute secret_scan
-      run: trufflehog filesystem . --only-verified --fail
-      if: ${{ env.ACT != 'true' }}
+      uses: trufflesecurity/trufflehog@v3.88.2
+      with:
+        path: ./
+        extra_args: --only-verified
     - name: Execute code_scan
       run: semgrep --config=auto .
   build:
