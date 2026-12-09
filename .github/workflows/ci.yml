@@ -1,20 +1,36 @@
-FROM node:26.14.0-alpine3.22
+name: CI/CD
 
-WORKDIR /app
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
 
-COPY package*.json ./
-RUN npm ci --only=production
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build
 
-COPY . .
+  deploy-staging:
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy to staging
+        run: echo "Deploying to staging..."
 
-RUN npm run build
-
-# Upgrade base packages to fix known HIGH vulnerabilities
-RUN apk upgrade --no-cache busybox openssl libxml2
-
-EXPOSE 80
-
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD wget -q -O- http://localhost/ || exit 1
-
-CMD ["npm", "start"]
+  deploy-production:
+    runs-on: ubuntu-latest
+    needs: deploy-staging
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy to production
+        run: echo "Deploying to production..."
