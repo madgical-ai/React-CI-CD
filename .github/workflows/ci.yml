@@ -87,9 +87,17 @@ jobs:
       run: |
         pip install --break-system-packages ruff semgrep
     - name: Execute dependency_scan
-      run: trivy fs --severity HIGH,CRITICAL .
+      uses: aquasecurity/trivy-action@0.28.0
+      with:
+        scan-type: fs
+        scan-ref: .
+        severity: HIGH,CRITICAL
+        exit-code: '1'
     - name: Execute secret_scan
-      run: trufflehog filesystem . --only-verified --fail
+      uses: trufflesecurity/trufflehog@v3.88.2
+      with:
+        path: ./
+        extra_args: --only-verified
       if: ${{ env.ACT != 'true' }}
     - name: Execute code_scan
       run: semgrep --config=auto .
@@ -134,11 +142,11 @@ jobs:
         docker push ${{ env.REGISTRY }}/${IMAGE_REPO}:${{ env.IMAGE_TAG }}
         docker push ${{ env.REGISTRY }}/${IMAGE_REPO}:latest
     - name: Execute image_scan
-      env:
-        IMAGE_REPO: ${{ github.repository }}
-      run: |
-        IMAGE_REPO=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-        trivy image --severity HIGH,CRITICAL ${{ env.REGISTRY }}/${IMAGE_REPO}:${{ env.IMAGE_TAG }}
+      uses: aquasecurity/trivy-action@0.28.0
+      with:
+        image-ref: ${{ env.REGISTRY }}/${{ github.repository }}:${{ env.IMAGE_TAG }}
+        severity: HIGH,CRITICAL
+        exit-code: '1'
     - name: Upload artifacts
       uses: actions/upload-artifact@v4
       with:
