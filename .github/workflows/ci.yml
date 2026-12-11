@@ -98,6 +98,8 @@ jobs:
     - name: Install security scanners
       run: |
         pip install ruff semgrep
+    - name: Setup Trivy
+      uses: aquasecurity/setup-trivy@v0.2.0
     - name: Execute dependency_scan
       uses: aquasecurity/trivy-action@v0.28.0
       with:
