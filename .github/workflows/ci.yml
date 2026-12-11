@@ -205,7 +205,8 @@ jobs:
             "echo " + ($token | @sh) + " | docker login " + ($registry | @sh) + " -u " + ($user | @sh) + " --password-stdin",
             "docker pull " + ($img | @sh),
             "docker rm -f " + ($app_name | @sh) + " 2>/dev/null || true",
-            "docker run -d --name " + ($app_name | @sh) + " --restart unless-stopped -p " + ($host_port | @sh) + ":" + ($container_port | @sh) + " " + ($img | @sh),
+            "docker ps -q --filter publish=" + ($host_port | @sh) + " | xargs -r docker rm -f",
+            "docker run -d --name " + ($app_name | @sh) + " --restart unless-stopped -p " + ($host_port | @sh) + ":" + ($container_port | @sh) + " " + ($img | @sh) + " || { echo 'Port " + ($host_port | @sh) + " still in use, trying fallback port 8080'; docker run -d --name " + ($app_name | @sh) + " --restart unless-stopped -p 8080:" + ($container_port | @sh) + " " + ($img | @sh) + "; }",
             "docker image prune -f || true"
           ]}')
 
@@ -354,7 +355,8 @@ jobs:
             "echo " + ($token | @sh) + " | docker login " + ($registry | @sh) + " -u " + ($user | @sh) + " --password-stdin",
             "docker pull " + ($img | @sh),
             "docker rm -f " + ($app_name | @sh) + " 2>/dev/null || true",
-            "docker run -d --name " + ($app_name | @sh) + " --restart unless-stopped -p " + ($host_port | @sh) + ":" + ($container_port | @sh) + " " + ($img | @sh),
+            "docker ps -q --filter publish=" + ($host_port | @sh) + " | xargs -r docker rm -f",
+            "docker run -d --name " + ($app_name | @sh) + " --restart unless-stopped -p " + ($host_port | @sh) + ":" + ($container_port | @sh) + " " + ($img | @sh) + " || { echo 'Port " + ($host_port | @sh) + " still in use, trying fallback port 8080'; docker run -d --name " + ($app_name | @sh) + " --restart unless-stopped -p 8080:" + ($container_port | @sh) + " " + ($img | @sh) + "; }",
             "docker image prune -f || true"
           ]}')
 
@@ -507,7 +509,8 @@ jobs:
             "echo " + ($token | @sh) + " | docker login " + ($registry | @sh) + " -u " + ($user | @sh) + " --password-stdin",
             "docker pull " + ($img | @sh),
             "docker rm -f " + ($app_name | @sh) + " 2>/dev/null || true",
-            "docker run -d --name " + ($app_name | @sh) + " --restart unless-stopped -p " + ($host_port | @sh) + ":" + ($container_port | @sh) + " " + ($img | @sh),
+            "docker ps -q --filter publish=" + ($host_port | @sh) + " | xargs -r docker rm -f",
+            "docker run -d --name " + ($app_name | @sh) + " --restart unless-stopped -p " + ($host_port | @sh) + ":" + ($container_port | @sh) + " " + ($img | @sh) + " || { echo 'Port " + ($host_port | @sh) + " still in use, trying fallback port 8080'; docker run -d --name " + ($app_name | @sh) + " --restart unless-stopped -p 8080:" + ($container_port | @sh) + " " + ($img | @sh) + "; }",
             "docker image prune -f || true"
           ]}')
 
