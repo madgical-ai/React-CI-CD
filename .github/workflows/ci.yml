@@ -161,7 +161,9 @@ jobs:
       uses: aquasecurity/trivy-action@v0.36.0
     - name: Execute image_scan
       run: |
-        trivy image --severity CRITICAL,HIGH --exit-code 1 ${{ env.REGISTRY }}/${{ env.IMAGE_REPO }}:${{ env.IMAGE_TAG }}
+        IMAGE_REPO=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+        IMAGE="${{ env.REGISTRY }}/${IMAGE_REPO}:${{ env.IMAGE_TAG }}"
+        trivy image --severity CRITICAL,HIGH --exit-code 1 "$IMAGE"
     - name: Upload artifacts
       uses: actions/upload-artifact@v4
       with:
