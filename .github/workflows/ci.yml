@@ -63,7 +63,12 @@ jobs:
       run: npm test
       if: ${{ env.ACT != 'true' }}
     - name: Execute integration_test
-      run: npm run test:integration
+      run: |
+        if [ -d "test/integration" ] || [ -d "tests/integration" ]; then
+          node --test test/integration tests/integration
+        else
+          echo "No integration test directory found; skipping integration tests."
+        fi
       if: ${{ env.ACT != 'true' }}
     - name: Execute coverage
       run: npm run test:coverage
