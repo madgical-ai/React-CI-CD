@@ -141,9 +141,10 @@ jobs:
         tags: |
           ${{ env.REGISTRY }}/${{ env.IMAGE_REPO }}:${{ env.IMAGE_TAG }}
           ${{ env.REGISTRY }}/${{ env.IMAGE_REPO }}:latest
+    - name: Setup Trivy
+      uses: aquasecurity/setup-trivy@v0.3.1
     - name: Execute image_scan
-      run: trivy image --severity HIGH,CRITICAL ${{ env.REGISTRY }}/${{ env.IMAGE_REPO
-        }}:${{ env.IMAGE_TAG }}
+      run: trivy image --severity HIGH,CRITICAL ${{ env.REGISTRY }}/${{ env.IMAGE_REPO }}:${{ env.IMAGE_TAG }}
     - name: Upload artifacts
       uses: actions/upload-artifact@v4
       with:
@@ -417,7 +418,7 @@ jobs:
         aws-region: ${{ env.AWS_REGION }}
     - name: Compute previous image tag
       run: |
-        PREV_SHA=$(git rev-parse HEAD~1)
+        PREV_SHA=$(git rev-parse HEAD~1 2>/dev/null || echo "${{ github.sha }}")
         echo "PREV_SHA=$PREV_SHA" >> "$GITHUB_ENV"
     - name: Compute lowercase image repo
       run: |
