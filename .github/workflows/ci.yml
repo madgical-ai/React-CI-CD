@@ -94,15 +94,17 @@ jobs:
       run: |
         pip install --break-system-packages ruff semgrep
     - name: Execute dependency_scan
-      uses: aquasecurity/trivy-action@v0.36.0
+      uses: aquasecurity/trivy-action@v0.28.0
       with:
         scan-type: fs
         scan-ref: .
         severity: HIGH,CRITICAL
         exit-code: '1'
     - name: Execute secret_scan
-      run: trufflehog filesystem . --only-verified --fail
-      if: ${{ env.ACT != 'true' }}
+      uses: trufflesecurity/trufflehog@v3.88.2
+      with:
+        path: ./
+        extra_args: --only-verified
     - name: Execute code_scan
       run: semgrep --config=auto .
   build:
@@ -152,7 +154,7 @@ jobs:
         cache-from: type=gha
         cache-to: type=gha,mode=max
     - name: Execute image_scan
-      uses: aquasecurity/trivy-action@v0.36.0
+      uses: aquasecurity/trivy-action@v0.28.0
       with:
         image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_REPO }}:${{ env.IMAGE_TAG }}
         format: table
@@ -262,8 +264,7 @@ jobs:
       run: |
         set -euo pipefail
 
-        IMAGE_REPO=$(echo "${{ github.repository }}" | tr '[    "if ! command -v docker >/dev/null 2>&1; then if command -v dnf >/dev/null 2>&1; then dnf install -y docker; elif command -v yum >/dev/null 2>&1; then yum install -y docker; elif command -v apt-get >/dev/null 2>&1; then apt-get update && apt-get install -y docker.io; fi; systemctl enable --now docker; fi",
-        :upper:]' '[:lower:]')
+        IMAGE_REPO=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
         IMAGE="${{ env.REGISTRY }}/${IMAGE_REPO}:${{ env.IMAGE_TAG }}"
 
         HOST_PORT="${{ env.HOST_PORT || '80' }}"
@@ -423,8 +424,7 @@ jobs:
       run: |
         set -euo pipefail
 
-        IMAGE_REPO=$(echo "${{ github.repository }}" | tr '[    "if ! command -v docker >/dev/null 2>&1; then if command -v dnf >/dev/null 2>&1; then dnf install -y docker; elif command -v yum >/dev/null 2>&1; then yum install -y docker; elif command -v apt-get >/dev/null 2>&1; then apt-get update && apt-get install -y docker.io; fi; systemctl enable --now docker; fi",
-        :upper:]' '[:lower:]')
+        IMAGE_REPO=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
         IMAGE="${{ env.REGISTRY }}/${IMAGE_REPO}:${{ env.IMAGE_TAG }}"
 
         HOST_PORT="${{ env.HOST_PORT || '80' }}"
