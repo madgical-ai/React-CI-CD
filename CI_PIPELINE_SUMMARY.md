@@ -1,161 +1,150 @@
 # CI/CD Pipeline Walkthrough
 
-This document explains the complete CI/CD pipeline for developers working on this project.
+This document explains the CI/CD pipeline for developers working on this repository.
 
 ## Prerequisites
 
-### Runtime & Toolchain
-- **Node.js**: 20.18.0 (used for build, test, and validation)
-- **Python**: Required for security scanners (ruff, semgrep)
-- **Docker**: Required for container builds and deployments
-- **npm**: Package manager with lockfile (`npm ci`)
+### Runtime & Tooling
+- **Node.js**: `26.14.0` (pinned via `NODE_VERSION` env var)
+- **npm**: Required for dependency installation (`npm ci`)
+- **Docker**: Required for building and running the container
+- **AWS CLI**: Required for SSM commands and EC2 operations
 
-### Docker Configuration
-- **Base Images**: 
-  - Build stage: `node:26.14.0-alpine`
-  - Runtime stage: `nginx:alpine`
-- **Exposed Port**: 80
-- **Entrypoint**: `nginx -g daemon off;`
-- **Workdir**: `/app`
+### Docker Base Images
+- **Build stage**: `node:26.14.0-alpine`
+- **Runtime stage**: `nginx:alpine`
 
-### Environment Variables
-- `REGISTRY`: Container registry (default: `ghcr.io`)
-- `IMAGE_TAG`: Image tag (default: GitHub SHA)
-- `AWS_REGION`: AWS region (default: `us-east-1`)
-- `HOST_PORT`: Host port mapping (default: `80`)
-- `CONTAINER_PORT`: Container port (default: `80`)
-- `HEALTHCHECK_PATH`: Health check endpoint (default: `/`)
-- `PYTHON_VERSION`: Python version (default: `3.12`)
+### Exposed Ports
+- **Container port**: `80` (mapped to host port `80` by default)
 
-### Required Secrets
-- `AWS_DEPLOY_ROLE_ARN`: IAM role ARN for AWS deployments
-- `EC2_INSTANCE_ID`: Target EC2 instance for deployment
-- `DEPLOYMENT_NAME`: Container/app name for deployment
-- `GHCR_USER`: GitHub Container Registry username (optional)
-- `GHCR_TOKEN`: GitHub Container Registry token (optional)
+### Required Environment Variables
+| Variable | Description |
+|----------|-------------|
+| `REGISTRY` | Container registry (default: `ghcr.io`) |
+| `IMAGE_TAG` | Image tag (default: GitHub SHA) |
+| `AWS_REGION` | AWS region for deployments |
+| `HOST_PORT` | Host port mapping (default: `80`) |
+| `CONTAINER_PORT` | Container port (default: `80`) |
+| `HEALTHCHECK_PATH` | Health check endpoint (default: `/`) |
+| `NODE_VERSION` | Node.js version (default: `26.14.0`) |
 
-### Infrastructure Requirements
-- EC2 instances with SSM agent installed and registered
-- AWS IAM role with permissions for SSM SendCommand and EC2 access
-- GitHub Actions runner with Docker support
+### Required GitHub Secrets
+| Secret | Purpose |
+|--------|---------|
+| `AWS_REGION` | AWS region for deployments |
+| `AWS_DEPLOY_ROLE_ARN` | IAM role ARN for AWS credential configuration |
+| `EC2_INSTANCE_ID` | EC2 instance ID for staging/production |
+| `DEPLOYMENT_NAME` | Container name used for deployment |
+| `GHCR_USER` | GHCR username (falls back to `github.actor`) |
+| `GHCR_TOKEN` | GHCR token (falls back to `GITHUB_TOKEN`) |
 
-## Pipeline Stages
+### System Packages (installed on EC2 during deploy)
+- `docker` (installed automatically if missing)
+- `curl` or `wget` (for health checks)
 
-### 1. Validate (Lint & Type-Check)
-**Purpose**: Ensure code quality and type safety before proceeding.
+## Pipeline Overview
 
-- Checks out the repository
-- Sets up Node.js 20.18.0 with npm caching
-- Installs dependencies using `npm ci`
-- Runs ESLint for code style and potential errors
-- Runs TypeScript compiler with `--noEmit` for type checking
+```
+┌──────────┐   ┌──────┐   ┌──────────┐   ┌───────┐   ┌───────────────┐   ┌──────────────────┐   ┌──────────┐   ┌────────────┐
+│ Validate │ → │ Test │ → │ Security │ → │ Build │ → │ Deploy Staging │ → │ Deploy Production │ → │ Rollback │ → │ Post-deploy │
+└──────────┘   └──────┘   └──────────┘   └───────┘   └───────────────┘   └──────────────────┘   └──────────┘   └────────────┘
+```
 
-### 2. Test (Unit, Integration, Coverage)
-**Purpose**: Verify application functionality and measure test coverage.
+## Job Details
 
-- Runs unit tests via `npm test`
-- Executes integration tests via `npm run test:integration`
-- Generates coverage report via `npm run test:coverage`
-- Uploads coverage report as artifact (retained 7 days)
+### 1. Validate
+**Purpose**: Ensure code quality before proceeding.
+- Runs `npm ci` to install dependencies
+- Executes `npm run lint` (skipped in local `act` runs)
+- Runs TypeScript type-checking with `npx tsc --noEmit`
 
-### 3. Security Scan
-**Purpose**: Identify vulnerabilities, secrets, and code issues.
+### 2. Test
+**Purpose**: Verify application correctness.
+- Runs unit tests via `npm test` (skipped in local `act` runs)
+- Runs integration tests via `npx vitest run --config vitest.integration.config.ts`
+- Generates coverage report via `npx vitest run --coverage` (skipped in local `act` runs)
+- Uploads coverage report as artifact
 
-- **Dependency Scan**: Trivy filesystem scan for HIGH/CRITICAL vulnerabilities
-- **Secret Scan**: TruffleHog scans for verified secrets in the filesystem
-- **Code Scan**: Semgrep with auto-configuration for SAST analysis
+### 3. Security
+**Purpose**: Identify vulnerabilities and secrets.
+- Installs security tools: `ruff`, `semgrep`
+- Scans dependencies with `trivy fs` (HIGH/CRITICAL severity)
+- Scans for secrets with `trufflehog` (only verified secrets, fails on detection)
+- Runs SAST with `semgrep --config=auto`
 
-### 4. Build (Docker Image)
-**Purpose**: Create, push, and scan the production Docker image.
-
-**Prerequisites**: Passes validate, test, and security stages
-**Trigger**: Only on push to main or manual dispatch
-
-- Builds the application with `npm run build`
-- Sets up Docker Buildx for multi-platform builds
-- Authenticates to GitHub Container Registry (GHCR)
+### 4. Build
+**Purpose**: Build and publish container image.
+- **Depends on**: Validate, Test, Security (all must pass)
+- **Triggered by**: Push to `main` or manual dispatch
+- Runs `npm run build` to compile the application
+- Sets up Docker Buildx
+- Logs into GHCR
 - Builds and pushes image with two tags:
-  - `ghcr.io/{repo}:{commit-sha}`
-  - `ghcr.io/{repo}:latest`
-- Uses GitHub Actions cache for faster builds
-- Scans the built image for CRITICAL/HIGH vulnerabilities
-- Uploads build artifacts (reports, dist)
+  - `ghcr.io/<repo>:<commit-sha>`
+  - `ghcr.io/<repo>:latest`
+- Scans built image with Trivy (HIGH/CRITICAL)
+- Uploads build artifacts
 
-### 5. Deploy to Staging
-**Purpose**: Deploy the built image to staging environment.
+### 5. Deploy Staging
+**Purpose**: Deploy to staging environment.
+- **Depends on**: Build
+- Configures AWS credentials via OIDC role assumption
+- Sends SSM command to EC2 instance to:
+  1. Install Docker if missing
+  2. Pull the new image
+  3. Run a temporary container for health check
+  4. Stop and remove old container
+  5. Start new container with `--restart unless-stopped`
+  6. Map host port to container port
+- Performs health check against `http://<instance-ip>:<host-port><healthcheck-path>`
+- Waits up to 5 minutes for health check to pass
 
-**Prerequisites**: Build stage completed successfully
-
-- Configures AWS credentials using OIDC role assumption
-- Sends SSM command to staging EC2 instance
-- Deployment process:
-  1. Installs Docker if not present
-  2. Pulls the new image from GHCR
-  3. Runs container as `{app}-new` with health check
-  4. Verifies health endpoint responds
-  5. Stops old container and starts new one as `{app}`
-  6. Cleans up unused images
-- Performs health check and smoke test via SSM
-
-### 6. Deploy to Production
-**Purpose**: Deploy the verified image to production.
-
-**Prerequisites**: Staging deployment successful
-
+### 6. Deploy Production
+**Purpose**: Deploy to production environment.
+- **Depends on**: Deploy Staging (must succeed)
 - Same deployment process as staging
-- Includes health check and smoke test
-- Uses blue-green deployment pattern for zero-downtime
+- Performs health check against production instance
 
-### 7. Rollback (On Failure)
-**Purpose**: Automatically revert to previous working version.
+### 7. Rollback
+**Purpose**: Recover from failed production deployment.
+- **Triggered by**: Failure in deploy-production job
+- Uses `HEAD~1` commit SHA as the image tag
+- Pulls previous image and restarts container
+- Does NOT perform health check (assumes previous version was working)
 
-**Trigger**: Only when production deployment fails
-
-- Determines previous commit SHA (`HEAD~1`)
-- Pulls the previous image from GHCR
-- Stops current container and starts previous version
-- Ensures container has `--restart unless-stopped` policy
-
-### 8. Post-Deploy Notification
-**Purpose**: Verify and report container status after deployment.
-
-**Trigger**: Always runs after production deployment (success or failure)
-
-- Checks container status and port mappings
-- Displays container information in the pipeline output
-- Provides visibility into the deployed state
-
-## Pipeline Flow Diagram
-
-```
-[Validate] → [Test] → [Security] → [Build] → [Deploy-Staging] → [Deploy-Production]
-                                                              ↓ (on failure)
-                                                         [Rollback]
-                                                              ↓
-                                                         [Post-Deploy]
-```
+### 8. Post-deploy
+**Purpose**: Verify deployment status.
+- **Triggered by**: deploy-production completion (always runs, even on failure)
+- Checks container status via SSM
+- Outputs container name, status, and port mapping
+- Skipped in local `act` runs
 
 ## Key Design Decisions
 
-1. **Concurrency Control**: Cancels in-progress runs for the same branch to prevent conflicts
-2. **Security First**: Multiple scanning layers before deployment
-3. **Zero-Downtime**: Blue-green deployment with health checks
-4. **Automatic Rollback**: Failed production deployments trigger automatic rollback
-5. **Artifact Retention**: Coverage reports kept for 7 days, build artifacts uploaded for debugging
+1. **Concurrency control**: Cancels in-progress runs for the same branch/ref to avoid conflicts
+2. **Automatic rollback**: Production failures trigger automatic rollback to previous commit
+3. **Blue-green style deploy**: Uses a temporary container (`<app>-new`) for health check before swapping
+4. **Image tagging**: Uses commit SHA for traceability and `latest` for convenience
+5. **Security gates**: All security scans must pass before build/deploy
+6. **OIDC authentication**: Uses AWS role assumption instead of long-lived credentials
 
-## Local Development Notes
+## Local Development with `act`
 
-- The pipeline uses `npm ci` which requires a committed `package-lock.json`
-- Security scanners require Python 3.12+ and pip
-- The `ACT` environment variable check allows local testing with act
-- Docker builds require access to GHCR for base images
+Some steps are skipped when running locally with `act` (when `ACT=true`):
+- Lint
+- Unit tests
+- Coverage
+- Secret scanning
+- Post-deploy status check
+
+This allows faster local iteration while still testing core functionality.
 
 ## Troubleshooting
 
-- **SSM Command Failures**: Check EC2 instance has SSM agent and IAM permissions
-- **Docker Login Issues**: Verify GHCR credentials and repository permissions
-- **Health Check Failures**: Ensure application listens on port 80 and responds to `/`
-- **Rollback Failures**: Verify previous image exists in GHCR with correct SHA tag
+- **SSM command timeout**: Check EC2 instance connectivity and SSM agent status
+- **Health check failure**: Verify the app listens on port 80 and responds at the health check path
+- **Image pull failure**: Ensure GHCR credentials are valid and image exists
+- **Rollback failure**: Verify previous commit SHA image exists in GHCR
 
 ### Required GitHub Secrets
 
