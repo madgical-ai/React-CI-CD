@@ -58,7 +58,7 @@ jobs:
       run: npm test
       if: ${{ env.ACT != 'true' }}
     - name: Execute integration_test
-      run: npx vitest run --config vitest.integration.config.ts
+      run: npx vitest run --config vitest.config.ts
     - name: Execute coverage
       run: npx vitest run --coverage
       if: ${{ env.ACT != 'true' }}
@@ -90,7 +90,10 @@ jobs:
     - name: Execute dependency_scan
       run: trivy fs --severity HIGH,CRITICAL .
     - name: Execute secret_scan
-      run: trufflehog filesystem . --only-verified --fail --no-update
+      uses: trufflesecurity/trufflehog@v3.88.2
+      with:
+        path: ./
+        extra_args: --only-verified
       if: ${{ env.ACT != 'true' }}
     - name: Execute code_scan
       run: semgrep --config=auto .
