@@ -99,7 +99,7 @@ jobs:
       run: |
         pip install ruff semgrep
     - name: Setup Trivy
-      uses: aquasecurity/trivy-action@v0.29.0
+      uses: aquasecurity/trivy-action@v0.36.0
     - name: Execute dependency_scan
       run: |
         trivy fs --severity HIGH,CRITICAL --exit-code 1 .
@@ -110,7 +110,7 @@ jobs:
         path: ./
         extra_args: --only-verified
     - name: Execute code_scan
-      run: semgrep --config=auto .
+      run: semgrep --config=auto --error .
   build:
     name: Build, push & scan image
     runs-on: ubuntu-latest
@@ -158,7 +158,7 @@ jobs:
         cache-from: type=gha
         cache-to: type=gha,mode=max
     - name: Setup Trivy
-      uses: aquasecurity/trivy-action@v0.29.0
+      uses: aquasecurity/trivy-action@v0.36.0
     - name: Execute image_scan
       run: |
         trivy image --severity CRITICAL,HIGH --exit-code 1 ${{ env.REGISTRY }}/${{ env.IMAGE_REPO }}:${{ env.IMAGE_TAG }}
