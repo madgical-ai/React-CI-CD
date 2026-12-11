@@ -98,10 +98,8 @@ jobs:
     - name: Install security scanners
       run: |
         pip install ruff semgrep
-    - name: Setup Trivy
-      uses: aquasecurity/setup-trivy@v0.2.0
     - name: Execute dependency_scan
-      uses: aquasecurity/trivy-action@v0.28.0
+      uses: aquasecurity/trivy-action@0.28.0
       with:
         scan-type: fs
         scan-ref: .
@@ -161,7 +159,7 @@ jobs:
         cache-from: type=gha
         cache-to: type=gha,mode=max
     - name: Execute image_scan
-      uses: aquasecurity/trivy-action@v0.28.0
+      uses: aquasecurity/trivy-action@0.28.0
       with:
         image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_REPO }}:${{ env.IMAGE_TAG }}
         format: table
