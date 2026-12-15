@@ -1,4 +1,4 @@
-# template: cd-ec2-ssm@1.0.0
+# template: cd-ecs-fargate@1.0.0
 on:
   workflow_run:
     workflows: [CI]
@@ -10,12 +10,12 @@ on:
         description: Image sha to deploy (40-hex)
         required: true
         type: string
-        pattern: '^[0-9a-f]{40}$'
 concurrency:
   group: deploy-${{ github.event.workflow_run.head_sha || inputs.image_tag }}
   cancel-in-progress: false
 jobs:
   deploy:
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     if: ${{ github.event.workflow_run.conclusion == 'success' }}
     permissions:
@@ -23,22 +23,31 @@ jobs:
       id-token: write
     environment: production
     steps:
-    - uses: actions/download-artifact@v4
-      with:
-        name: deploy-contract
-        path: deploy-contract
-        run-id: ${{ github.event.workflow_run.id }}
-        github-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Verify deploy contract digest
-      run: 'set -euo pipefail
-
-        digest="$(jq -r ''.producer.digest'' deploy-contract/contract.json)"
-
-        test -n "$digest" && test "$digest" != "null" || { echo ''missing digest''; exit 1; }'
-    - uses: actions/checkout@v4
-    - uses: aws-actions/configure-aws-credentials@v4
-      with:
-        role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
-        aws-region: ${{ secrets.AWS_REGION }}
-    - name: Deploy image via SSM
-      run: "set -euo pipefail\ninstance_id=\"${EC2_INSTANCE_IDS%%,*}\"\ncmd_id=\"$(aws ssm send-command \\\n  --instance-ids \"$instance_id\" \\\n  --document-name \"AWS-RunShellScript\" \\\n  --comment \"Deploy ghcr.io/${{ github.repository_owner }}/<repo-slug>:latest\" \\\n  --parameters '{\"commands\":[\"echo ${{ secrets.GHCR_TOKEN }} | docker login ghcr.io -u ${{ secrets.GHCR_USER }} --password-stdin\",\"docker pull ghcr.io/${{ github.repository_owner }}/<repo-slug>:latest\",\"docker stop app || true\",\"docker rm app || true\",\"docker run -d --name app --restart always -p 80:80 ghcr.io/${{ github.repository_owner }}/<repo-slug>:latest\",\"docker ps\"]}' \\\n  --query \"Command.CommandId\" --output text)\"\naws ssm wait command-executed --command-id \"$cmd_id\" --instance-id \"$instance_id\"\n"
+      - uses: actions/download-artifact@v4
+        with:
+          name: deploy-contract
+          path: deploy-contract
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify deploy contract digest
+        run: |
+          set -euo pipefail
+          digest="$(jq -r '.producer.digest' deploy-contract/contract.json)"
+          test -n "$digest" && test "$digest" != "null" || { echo 'missing digest'; exit 1; }
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+      - uses: aws-actions/amazon-ecs-render-task-definition@v1
+        id: render
+        with:
+          task-definition: task-definition.json
+          container-name: app
+          image: ${{ secrets.ECR_REPOSITORY_URL }}:${{ github.sha }}
+      - uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.render.outputs.task-definition }}
+          service: ${{ secrets.ECS_SERVICE_NAME }}
+          cluster: ${{ secrets.ECS_CLUSTER_NAME }}
+          wait-for-service-stability: true
