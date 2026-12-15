@@ -93,18 +93,5 @@ jobs:
         image-ref: ghcr.io/${{ github.repository }}:${{ github.sha }}
         exit-code: '1'
         severity: CRITICAL,HIGH
-    - run: echo "digest=${{ steps.push.outputs.digest }}" >> "$GITHUB_OUTPUT"
-    - name: Write deploy contract
-      run: |
-        set -euo pipefail
-        cat > contract.json <<'CONTRACT_JSON'
-        {"ci_workflow_name": "CI", "consumer": {"environment": "production", "provider": "aws", "secrets": ["AWS_DEPLOY_ROLE_ARN", "AWS_REGION", "GHCR_TOKEN", "GHCR_USER"], "service": "react-ci-cd", "target_type": "ec2_ssm"}, "contract_version": "1.0", "producer": {"digest": "${{ steps.push.outputs.digest }}", "image": "ghcr.io/${{ github.repository }}:${{ github.sha }}", "platform": "linux/amd64", "registry": "ghcr.io", "scan_result": "${{ steps.push.outputs.digest }}", "tag": "${{ github.sha }}", "type": "container_registry"}, "requirements": {"digest_required": true, "healthcheck": "/", "secrets_closed_set": true}}
-        CONTRACT_JSON
-        test -s contract.json
-    - name: Upload deploy contract
-      uses: actions/upload-artifact@v4
-      with:
-        name: deploy-contract
-        path: contract.json
     needs:
     - build
