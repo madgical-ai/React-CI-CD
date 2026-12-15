@@ -10,12 +10,12 @@ on:
         description: Image sha to deploy (40-hex)
         required: true
         type: string
-        pattern: '^[0-9a-f]{40}$'
 concurrency:
   group: deploy-${{ github.event.workflow_run.head_sha || inputs.image_tag }}
   cancel-in-progress: false
 jobs:
   deploy:
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     if: ${{ github.event.workflow_run.conclusion == 'success' }}
     permissions:
@@ -30,15 +30,24 @@ jobs:
         run-id: ${{ github.event.workflow_run.id }}
         github-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Verify deploy contract digest
-      run: 'set -euo pipefail
-
-        digest="$(jq -r ''.producer.digest'' deploy-contract/contract.json)"
-
-        test -n "$digest" && test "$digest" != "null" || { echo ''missing digest''; exit 1; }'
+      run: |
+        set -euo pipefail
+        digest="$(jq -r '.producer.digest' deploy-contract/contract.json)"
+        test -n "$digest" && test "$digest" != "null" || { echo 'missing digest'; exit 1; }
     - uses: actions/checkout@v4
     - uses: aws-actions/configure-aws-credentials@v4
       with:
         role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
         aws-region: ${{ secrets.AWS_REGION }}
     - name: Deploy image via SSM
-      run: "set -euo pipefail\ninstance_id=\"${EC2_INSTANCE_IDS%%,*}\"\ncmd_id=\"$(aws ssm send-command \\\n  --instance-ids \"$instance_id\" \\\n  --document-name \"AWS-RunShellScript\" \\\n  --comment \"Deploy ghcr.io/${{ github.repository_owner }}/<repo-slug>:latest\" \\\n  --parameters '{\"commands\":[\"echo ${{ secrets.GHCR_TOKEN }} | docker login ghcr.io -u ${{ secrets.GHCR_USER }} --password-stdin\",\"docker pull ghcr.io/${{ github.repository_owner }}/<repo-slug>:latest\",\"docker stop app || true\",\"docker rm app || true\",\"docker run -d --name app --restart always -p 80:80 ghcr.io/${{ github.repository_owner }}/<repo-slug>:latest\",\"docker ps\"]}' \\\n  --query \"Command.CommandId\" --output text)\"\naws ssm wait command-executed --command-id \"$cmd_id\" --instance-id \"$instance_id\"\n"
+      run: |
+        set -euo pipefail
+        instance_id="i-e25251009953f4e86"
+        params="$(jq -nc --arg app_dir "/home/ubuntu/app" '{commands:[("cd " + $app_dir),("git pull"),("docker build -t myapp:latest ."),("docker stop myapp || true"),("docker rm myapp || true"),("docker run -d --name myapp -p 80:80 myapp:latest"),("docker ps"),("curl -f http://localhost:80/")]}')"
+        cmd_id="$(aws ssm send-command \
+          --instance-ids "$instance_id" \
+          --document-name "AWS-RunShellScript" \
+          --comment "Deploy myapp" \
+          --parameters "$params" \
+          --query "Command.CommandId" --output text)"
+        aws ssm wait command-executed --command-id "$cmd_id" --instance-id "$instance_id"
