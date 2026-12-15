@@ -1,21 +1,23 @@
 # template: cd-ec2-ssm@1.0.0
 on:
   workflow_run:
+    timeout-minutes: 30
     workflows: [CI]
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    timeout-minutes: 30
     inputs:
       image_tag:
         description: Image sha to deploy (40-hex)
         required: true
         type: string
-        pattern: '^[0-9a-f]{40}$'
 concurrency:
   group: deploy-${{ github.event.workflow_run.head_sha || inputs.image_tag }}
   cancel-in-progress: false
 jobs:
   deploy:
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     if: ${{ github.event.workflow_run.conclusion == 'success' }}
     permissions:
@@ -41,4 +43,4 @@ jobs:
         role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
         aws-region: ${{ secrets.AWS_REGION }}
     - name: Deploy image via SSM
-      run: "set -euo pipefail\ninstance_id=\"${EC2_INSTANCE_IDS%%,*}\"\ncmd_id=\"$(aws ssm send-command \\\n  --instance-ids \"$instance_id\" \\\n  --document-name \"AWS-RunShellScript\" \\\n  --comment \"Deploy ghcr.io/${{ github.repository_owner }}/<repo-slug>:latest\" \\\n  --parameters '{\"commands\":[\"echo ${{ secrets.GHCR_TOKEN }} | docker login ghcr.io -u ${{ secrets.GHCR_USER }} --password-stdin\",\"docker pull ghcr.io/${{ github.repository_owner }}/<repo-slug>:latest\",\"docker stop app || true\",\"docker rm app || true\",\"docker run -d --name app --restart always -p 80:80 ghcr.io/${{ github.repository_owner }}/<repo-slug>:latest\",\"docker ps\"]}' \\\n  --query \"Command.CommandId\" --output text)\"\naws ssm wait command-executed --command-id \"$cmd_id\" --instance-id \"$instance_id\"\n"
+      run: "set -euo pipefail\ninstance_id=\"${EC2_INSTANCE_IDS%%,*}\"\ncmd_id=\"$(aws ssm send-command \\\n  --instance-ids \"$instance_id\" \\\n  --document-name \"AWS-RunShellScript\" \\\n  --comment \"Deploy ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}:latest\" \\\n  --parameters '{\"commands\":[\"echo ${{ secrets.GHCR_TOKEN }} | docker login ghcr.io -u ${{ secrets.GHCR_USER }} --password-stdin\",\"docker pull ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}:latest\",\"docker rm -f my-app || true\",\"docker run -d --name my-app --restart always -p 80:80 ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}:latest\",\"docker ps --filter name=my-app\",\"curl -f http://localhost/\"]}' \\\n  --query \"Command.CommandId\" --output text)\"\naws ssm wait command-executed --command-id \"$cmd_id\" --instance-id \"$instance_id\"\n"
